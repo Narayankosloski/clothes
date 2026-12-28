@@ -1,0 +1,15 @@
+{
+  "name": "leva-ou-deixa",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Marketplace de deslizar — Leva ou Deixa (Web/PWA)",
+  "scripts": {
+    "test": "npm run test:e2e",
+    "test:e2e": "playwright test",
+    "emulators": "npx -y firebase-tools@13 emulators:start --only auth,firestore"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.1",
+    "@playwright/test": "^1.48.2"
+  }
+}
