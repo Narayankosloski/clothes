@@ -10,14 +10,13 @@ async function render() {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   document.getElementById('auth').textContent = user ? 'Sair' : 'Entrar';
   if (!user) { view.innerHTML = '<h1>Deslize e leve.</h1><p>Direita você quer, esquerda você passa.</p><button id="start">Entrar para começar</button>'; document.getElementById('start').onclick = login; return; }
-  const current = tab;
-  const [products, swipes] = await Promise.all([store.products(), store.swipes()]);
-  if (current !== tab) return;
-  ({ deck, likes, sell, mine })[tab](products, swipes);
+  await ({ deck, likes, sell, mine })[tab]();
 }
 
-function deck(products, swipes) {
-  const p = products.find(p => p.sellerId !== user.uid && !(p.id in swipes));
+// Fase 2: o deck lê um lote e serve da fila em memória — não relê a cada deslize.
+async function deck() {
+  const p = await store.next();
+  if (tab !== 'deck' || !user) return;
   if (!p) { view.innerHTML = '<h2>Você viu tudo.</h2><p>Volte mais tarde ou anuncie algo seu.</p>'; return; }
   view.innerHTML = `<article class="card swipe"><span class="stamp"></span><img src="${esc(p.image)}" alt="${esc(p.title)}"><div class="info"><h2>${esc(p.title)}</h2><span class="price">${money(p.price)}</span><p>${esc(p.description)}</p></div></article>
   <div class="actions"><button class="no">Passo</button><button class="yes">Quero</button></div>`;
@@ -45,14 +44,36 @@ function deck(products, swipes) {
   view.querySelector('.no').onclick = () => choose(false);
 }
 
-function likes(products, swipes) {
-  view.innerHTML = products.filter(p => swipes[p.id]).map(p => row(p, `<a class="btn yes" target="_blank" rel="noopener" href="https://wa.me/${esc(String(p.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('Oi! Tenho interesse em: ' + p.title)}">Chamar no WhatsApp</a>`)).join('') || '<p>Nada aqui ainda. Deslize para a direita no que gostar.</p>';
+// Fase 5: o WhatsApp só aparece aqui, depois do interesse (lido de contacts).
+async function likes() {
+  const items = await store.liked();
+  if (tab !== 'likes' || !user) return;
+  view.innerHTML = items.map(p => p.whatsapp
+    ? row(p, `<a class="btn yes" target="_blank" rel="noopener" href="https://wa.me/${esc(String(p.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('Oi! Tenho interesse em: ' + p.title)}">Chamar no WhatsApp</a>`)
+    : row(p, '<span>Contato indisponível</span>')).join('') || '<p>Nada aqui ainda. Deslize para a direita no que gostar.</p>';
 }
 
-async function mine(products) {
-  const interests = await store.interests();
-  if (tab !== 'mine') return;
-  view.innerHTML = products.filter(p => p.sellerId === user.uid).map(p => {
+async function sell() {
+  const myAds = await store.mine();
+  if (tab !== 'sell' || !user) return;
+  if (myAds.length >= FREE_LIMIT) { view.innerHTML = `<h2>Limite do plano grátis</h2><p>Você tem ${FREE_LIMIT} anúncios. Exclua um para publicar outro.</p>`; return; }
+  view.innerHTML = `<form><input name="title" placeholder="O que você está vendendo?" maxlength="80" required><input name="price" type="number" min="0" step="0.01" placeholder="Preço (R$)" required><textarea name="description" placeholder="Estado, detalhes, bairro" maxlength="500"></textarea><input name="whatsapp" inputmode="tel" placeholder="WhatsApp com DDI e DDD: 5541..." pattern="[0-9]{10,15}" required><label>Foto<input name="photo" type="file" accept="image/*" required></label><button>Publicar anúncio</button></form>`;
+  view.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector('button'); btn.disabled = true;
+    const title = f.elements.title.value.trim();
+    if (!title) { toast('Escreva um título.'); btn.disabled = false; return; }
+    try {
+      await store.add({ sellerId: user.uid, sellerName: user.name || '', title, price: Number(f.price.value), description: f.description.value.trim(), whatsapp: f.whatsapp.value, image: await shrink(f.photo.files[0]) });
+      toast('Anúncio publicado'); tab = 'mine'; render();
+    } catch (err) { fail(err); btn.disabled = false; }
+  };
+}
+
+async function mine() {
+  const [products, interests] = await Promise.all([store.mine(), store.interests()]);
+  if (tab !== 'mine' || !user) return;
+  view.innerHTML = products.map(p => {
     const who = interests.filter(i => i.productId === p.id);
     return row(p, `${who.length} interessado(s) ${esc(who.map(i => i.buyerName).join(', '))}<br><button class="no" data-id="${esc(p.id)}">Excluir</button>`);
   }).join('') || '<p>Você ainda não anunciou nada. Toque em Vender.</p>';
@@ -68,19 +89,6 @@ async function shrink(file) {
   const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', .75);
-}
-
-function sell(products) {
-  if (products.filter(p => p.sellerId === user.uid).length >= FREE_LIMIT) { view.innerHTML = `<h2>Limite do plano grátis</h2><p>Você tem ${FREE_LIMIT} anúncios. Exclua um para publicar outro.</p>`; return; }
-  view.innerHTML = `<form><input name="title" placeholder="O que você está vendendo?" maxlength="80" required><input name="price" type="number" min="0" step="0.01" placeholder="Preço (R$)" required><textarea name="description" placeholder="Estado, detalhes, bairro" maxlength="500"></textarea><input name="whatsapp" inputmode="tel" placeholder="WhatsApp com DDI e DDD: 5541..." pattern="[0-9]{10,15}" required><label>Foto<input name="photo" type="file" accept="image/*" required></label><button>Publicar anúncio</button></form>`;
-  view.querySelector('form').onsubmit = async e => {
-    e.preventDefault();
-    const f = e.target, btn = f.querySelector('button'); btn.disabled = true;
-    try {
-      await store.add({ sellerId: user.uid, sellerName: user.name || '', title: f.elements.title.value.trim(), price: Number(f.price.value), description: f.description.value.trim(), whatsapp: f.whatsapp.value, image: await shrink(f.photo.files[0]) });
-      toast('Anúncio publicado'); tab = 'mine'; render();
-    } catch (err) { fail(err); btn.disabled = false; }
-  };
 }
 
 const themeBtn = document.getElementById('theme'), root = document.documentElement;
