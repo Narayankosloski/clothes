@@ -1,5 +1,7 @@
 # Leva ou Deixa
 
+🌐 **Site:** https://narayankosloski.github.io/clothes/
+
 Marketplace de deslizar (direita = quero, esquerda = passo). Web/PWA em HTML/CSS/JS puro, sem etapa de build.
 
 ## Como rodar
